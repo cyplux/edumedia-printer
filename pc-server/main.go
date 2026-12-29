@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	appVersion     = "2.0.0"
+	appVersion     = "2.0.1"
 	defaultPort    = 9191
 	discoveryPort  = 9192
 	discoverMagic  = "EDUMEDIA_DISCOVER"
@@ -391,26 +391,62 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	_ = json.NewEncoder(w).Encode(payload)
 }
 
+func listenWithFallback(preferredPort int) (net.Listener, int, error) {
+	candidates := []int{preferredPort, 9195, 8191, 8091, 18080, 29191}
+	var lastErr error
+	for _, p := range candidates {
+		ln, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", p))
+		if err == nil {
+			return ln, p, nil
+		}
+		lastErr = err
+		log.Printf("[INFO] Port %d tidak bisa dipakai (%v), mencoba port lain...", p, err)
+	}
+	return nil, 0, lastErr
+}
+
+func waitBeforeExit() {
+	fmt.Println("\nTekan ENTER untuk menutup jendela ini...")
+	var dummy string
+	_, _ = fmt.Scanln(&dummy)
+}
+
 func main() {
-	port := flag.Int("port", defaultPort, "Port HTTP server")
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Printf("\n[ERROR FATAL] %v\n", r)
+			waitBeforeExit()
+		}
+	}()
+
+	portFlag := flag.Int("port", defaultPort, "Port HTTP server")
 	flag.Parse()
 
 	backend := WindowsPrinterBackend{}
-	startUDPDiscovery(backend, *port)
 
 	fmt.Println("====================================================")
 	fmt.Printf("  EDUMEDIA PRINT SERVER v%s (Windows Bridge)\n", appVersion)
 	fmt.Println("  Gratis & Tanpa Watermark")
 	fmt.Println("====================================================")
 
+	ln, activePort, err := listenWithFallback(*portFlag)
+	if err != nil {
+		fmt.Printf("\n[ERROR] Gagal membuka port server: %v\n", err)
+		fmt.Println("Pastikan tidak diblokir antivirus/firewall, lalu coba jalankan lagi.")
+		waitBeforeExit()
+		return
+	}
+
+	startUDPDiscovery(backend, activePort)
+
 	ips := localIPv4Addresses()
 	if len(ips) > 0 {
 		fmt.Println("Alamat IP PC ini (masukkan di HP bila auto-cari tidak muncul):")
 		for _, ip := range ips {
-			fmt.Printf("  -> %s:%d\n", ip, *port)
+			fmt.Printf("  -> %s:%d\n", ip, activePort)
 		}
 	} else {
-		fmt.Printf("Server berjalan di port %d\n", *port)
+		fmt.Printf("Server berjalan di port %d\n", activePort)
 	}
 
 	if printers, err := backend.ListPrinters(); err == nil && len(printers) > 0 {
@@ -419,17 +455,20 @@ func main() {
 			fmt.Printf("  - %s\n", p)
 		}
 	} else if err != nil {
-		fmt.Printf("\nInfo: %v\n", err)
+		fmt.Printf("\nInfo daftar printer: %v\n", err)
 	}
 
-	fmt.Println("\nBiarkan jendela ini tetap terbuka saat ingin mencetak dari HP.")
+	fmt.Printf("\nTes di browser PC: http://127.0.0.1:%d/printers\n", activePort)
+	fmt.Println("Biarkan jendela ini tetap terbuka (cukup minimize) saat mencetak dari HP.")
 	fmt.Println("Jika Windows Firewall muncul, klik 'Allow access' (Private network).")
 	fmt.Println("----------------------------------------------------")
 
 	srv := &http.Server{
-		Addr:              fmt.Sprintf(":%d", *port),
-		Handler:           newHTTPHandler(backend, *port),
+		Handler:           newHTTPHandler(backend, activePort),
 		ReadHeaderTimeout: 15 * time.Second,
 	}
-	log.Fatal(srv.ListenAndServe())
+	if err := srv.Serve(ln); err != nil {
+		fmt.Printf("\n[ERROR] Server berhenti: %v\n", err)
+		waitBeforeExit()
+	}
 }
