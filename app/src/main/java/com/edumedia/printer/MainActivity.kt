@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.LayoutInflater
 import android.view.View
+import android.widget.CheckBox
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -26,6 +27,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var prefs: PrintPrefs
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private var showAllBluetoothDevices = false
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -76,6 +78,11 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnRefreshPrinters.setOnClickListener {
             refreshUi()
+        }
+
+        binding.switchShowAllBluetooth.setOnCheckedChangeListener { _, isChecked ->
+            showAllBluetoothDevices = isChecked
+            loadPairedPrinters()
         }
     }
 
@@ -173,21 +180,53 @@ class MainActivity : AppCompatActivity() {
 
         setStatusBanner(
             isOk = true,
-            text = "Bluetooth aktif dan siap. Pastikan 'Edumedia Printer' sudah ON di Pengaturan Cetak Android."
+            text = "Bluetooth aktif dan siap. Hanya printer yang dicentang di bawah yang akan muncul di Chrome."
         )
         loadPairedPrinters()
     }
 
     @SuppressLint("MissingPermission")
     private fun loadPairedPrinters() {
+        if (!hasBluetoothPermissions()) return
         val adapter = BluetoothPrinterClient.getAdapter(this) ?: return
-        val devices = adapter.bondedDevices.orEmpty()
-            .sortedByDescending { isLikelyPrinter(it) }
+        if (!adapter.isEnabled) return
+
+        val allBonded = adapter.bondedDevices.orEmpty()
+        val autoSelectedAddresses = allBonded
+            .filter { BluetoothDeviceFilter.isLikelyThermalPrinter(it) }
+            .map { it.address }
+            .toSet()
+
+        val visibleDevices = allBonded
+            .filter { device ->
+                showAllBluetoothDevices ||
+                    prefs.isAddressSelected(
+                        address = device.address,
+                        fallbackLikelyPrinter = BluetoothDeviceFilter.isLikelyThermalPrinter(device)
+                    ) ||
+                    BluetoothDeviceFilter.isLikelyThermalPrinter(device)
+            }
+            .sortedWith(
+                compareByDescending<BluetoothDevice> {
+                    prefs.isAddressSelected(
+                        it.address,
+                        BluetoothDeviceFilter.isLikelyThermalPrinter(it)
+                    )
+                }.thenByDescending {
+                    BluetoothDeviceFilter.isLikelyThermalPrinter(it)
+                }.thenBy {
+                    it.name.orEmpty().lowercase()
+                }
+            )
 
         binding.layoutPrintersContainer.removeAllViews()
-        if (devices.isEmpty()) {
+        if (visibleDevices.isEmpty()) {
             showEmptyPrinters(
-                "Belum ada perangkat Bluetooth terpasang. Klik 'Pair Bluetooth' untuk memasangkan mini printer."
+                if (allBonded.isEmpty()) {
+                    "Belum ada perangkat Bluetooth terpasang. Klik 'Pair Bluetooth' untuk memasangkan mini printer."
+                } else {
+                    "Belum ada printer termal terdeteksi otomatis. Aktifkan 'Tampilkan perangkat Bluetooth lain' di bawah untuk memilih printer secara manual."
+                }
             )
             return
         }
@@ -195,15 +234,30 @@ class MainActivity : AppCompatActivity() {
         binding.txtEmptyPrinters.visibility = View.GONE
         val inflater = LayoutInflater.from(this)
 
-        for (device in devices) {
+        for (device in visibleDevices) {
             val row = inflater.inflate(R.layout.item_printer, binding.layoutPrintersContainer, false)
+            val chkUse = row.findViewById<CheckBox>(R.id.chkUsePrinter)
             val txtName = row.findViewById<TextView>(R.id.txtPrinterName)
             val txtAddress = row.findViewById<TextView>(R.id.txtPrinterAddress)
             val btnTest = row.findViewById<MaterialButton>(R.id.btnTestPrint)
 
             val displayName = device.name?.takeIf { it.isNotBlank() } ?: "Perangkat Bluetooth"
+            val isLikely = BluetoothDeviceFilter.isLikelyThermalPrinter(device)
+            val isSelected = prefs.isAddressSelected(device.address, isLikely)
+
             txtName.text = displayName
             txtAddress.text = device.address
+            chkUse.isChecked = isSelected
+
+            chkUse.setOnCheckedChangeListener { _, isChecked ->
+                prefs.setAddressSelected(device.address, isChecked, autoSelectedAddresses)
+                val statusMsg = if (isChecked) {
+                    "$displayName ditambahkan ke menu Cetak Chrome"
+                } else {
+                    "$displayName disembunyikan dari menu Cetak Chrome"
+                }
+                Toast.makeText(this, statusMsg, Toast.LENGTH_SHORT).show()
+            }
 
             btnTest.setOnClickListener {
                 runTestPrint(device.address, displayName, btnTest)
@@ -283,15 +337,5 @@ class MainActivity : AppCompatActivity() {
         } else {
             refreshUi()
         }
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun isLikelyPrinter(device: BluetoothDevice): Boolean {
-        if (device.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.IMAGING) {
-            return true
-        }
-        val lower = device.name?.lowercase().orEmpty()
-        return listOf("print", "rpp", "mtp", "pos", "pt-", "gp-", "xp", "eppos", "panda", "zj", "thermal")
-            .any { lower.contains(it) }
     }
 }

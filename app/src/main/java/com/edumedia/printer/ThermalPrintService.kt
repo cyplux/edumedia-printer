@@ -234,8 +234,15 @@ class ThermalPrintService : PrintService() {
                 return
             }
 
+            val prefs = PrintPrefs(this@ThermalPrintService)
             val bonded = adapter.bondedDevices.orEmpty()
-                .sortedByDescending { isLikelyThermalPrinter(it) }
+                .filter { device ->
+                    prefs.isAddressSelected(
+                        address = device.address,
+                        fallbackLikelyPrinter = BluetoothDeviceFilter.isLikelyThermalPrinter(device)
+                    )
+                }
+                .sortedBy { it.name.orEmpty().lowercase() }
 
             val list = mutableListOf<PrinterInfo>()
             for (device in bonded) {
@@ -246,7 +253,7 @@ class ThermalPrintService : PrintService() {
                     displayName,
                     PrinterInfo.STATUS_IDLE
                 )
-                    .setDescription("Bluetooth Termal (${device.address})")
+                    .setDescription("Edumedia Printer (${device.address})")
                     .setCapabilities(buildCapabilities(printerId))
                     .build()
 
@@ -283,15 +290,25 @@ class ThermalPrintService : PrintService() {
             val adapter = BluetoothPrinterClient.getAdapter(this@ThermalPrintService) ?: return
             val address = printerId.localId
             val device = adapter.bondedDevices.orEmpty().firstOrNull { it.address == address }
+            val prefs = PrintPrefs(this@ThermalPrintService)
+            val isEnabled = device != null && prefs.isAddressSelected(
+                address = device.address,
+                fallbackLikelyPrinter = BluetoothDeviceFilter.isLikelyThermalPrinter(device)
+            )
+            if (!isEnabled) {
+                removePrinters(listOf(printerId))
+                return
+            }
+
             val name = device?.name?.takeIf { it.isNotBlank() } ?: address
-            val status = if (adapter.isEnabled && device != null) {
+            val status = if (adapter.isEnabled) {
                 PrinterInfo.STATUS_IDLE
             } else {
                 PrinterInfo.STATUS_UNAVAILABLE
             }
 
             val info = PrinterInfo.Builder(printerId, name, status)
-                .setDescription("Bluetooth Termal ($address)")
+                .setDescription("Edumedia Printer ($address)")
                 .setCapabilities(buildCapabilities(printerId))
                 .build()
             discoveredPrinters[printerId] = info
@@ -349,21 +366,9 @@ class ThermalPrintService : PrintService() {
                 )
                 .build()
         }
-
-        @SuppressLint("MissingPermission")
-        private fun isLikelyThermalPrinter(device: BluetoothDevice): Boolean {
-            val major = device.bluetoothClass?.majorDeviceClass
-            if (major == BluetoothClass.Device.Major.IMAGING) return true
-            val lower = device.name?.lowercase().orEmpty()
-            return PRINTER_KEYWORDS.any { lower.contains(it) }
-        }
     }
 
     companion object {
         private const val TAG = "ThermalPrintService"
-        private val PRINTER_KEYWORDS = listOf(
-            "print", "rpp", "mtp", "pos", "pt-", "gp-", "xp", "eppos",
-            "panda", "zj", "thermal", "bt-58", "bt-80", "blueprint", "bellav", "kassen"
-        )
     }
 }

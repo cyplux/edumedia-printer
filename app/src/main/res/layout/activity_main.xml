@@ -162,11 +162,20 @@
                     </LinearLayout>
 
                     <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:layout_marginBottom="6dp"
+                        android:text="Centang hanya printer yang ingin muncul di menu Cetak Chrome."
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <TextView
                         android:id="@+id/txtEmptyPrinters"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:paddingVertical="12dp"
-                        android:text="Belum ada perangkat Bluetooth yang terpasang. Klik 'Pair Bluetooth' untuk memasangkan mini printer terlebih dahulu."
+                        android:text="Belum ada printer termal terdeteksi. Aktifkan opsi di bawah jika nama printer Anda belum muncul."
                         android:textColor="@color/text_secondary"
                         android:textSize="13sp"
                         android:visibility="gone" />
@@ -176,6 +185,15 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:orientation="vertical" />
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switchShowAllBluetooth"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:checked="false"
+                        android:text="Tampilkan perangkat Bluetooth lain (non-printer)"
+                        android:textSize="13sp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 

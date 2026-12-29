@@ -52,6 +52,47 @@ class PrintPrefs(context: Context) {
         get() = prefs.getInt(KEY_BAND_DELAY_MS, DEFAULT_BAND_DELAY_MS).coerceIn(0, 100)
         set(value) = prefs.edit().putInt(KEY_BAND_DELAY_MS, value.coerceIn(0, 100)).apply()
 
+    /** True once the user explicitly checks/unchecks printers in the app. */
+    var hasCustomizedPrinters: Boolean
+        get() = prefs.getBoolean(KEY_HAS_CUSTOMIZED_PRINTERS, false)
+        set(value) = prefs.edit().putBoolean(KEY_HAS_CUSTOMIZED_PRINTERS, value).apply()
+
+    /** MAC addresses explicitly enabled by the user to appear in Android's Print dialog. */
+    var selectedPrinterAddresses: Set<String>
+        get() = prefs.getStringSet(KEY_SELECTED_PRINTERS, emptySet())?.toSet() ?: emptySet()
+        set(value) {
+            prefs.edit()
+                .putStringSet(KEY_SELECTED_PRINTERS, value.toSet())
+                .putBoolean(KEY_HAS_CUSTOMIZED_PRINTERS, true)
+                .apply()
+        }
+
+    fun isAddressSelected(address: String, fallbackLikelyPrinter: Boolean): Boolean {
+        return if (hasCustomizedPrinters) {
+            selectedPrinterAddresses.contains(address)
+        } else {
+            fallbackLikelyPrinter
+        }
+    }
+
+    fun setAddressSelected(
+        address: String,
+        selected: Boolean,
+        currentAutoSelectedAddresses: Set<String>
+    ) {
+        val base = if (hasCustomizedPrinters) {
+            selectedPrinterAddresses.toMutableSet()
+        } else {
+            currentAutoSelectedAddresses.toMutableSet()
+        }
+        if (selected) {
+            base.add(address)
+        } else {
+            base.remove(address)
+        }
+        selectedPrinterAddresses = base
+    }
+
     companion object {
         private const val PREFS_NAME = "edumedia_printer_prefs"
         private const val KEY_PAPER_WIDTH = "paper_width_mode"
@@ -61,6 +102,8 @@ class PrintPrefs(context: Context) {
         private const val KEY_FEED_LINES = "feed_lines"
         private const val KEY_AUTO_CUT = "auto_cut"
         private const val KEY_BAND_DELAY_MS = "band_delay_ms"
+        private const val KEY_HAS_CUSTOMIZED_PRINTERS = "has_customized_printers"
+        private const val KEY_SELECTED_PRINTERS = "selected_printer_addresses"
 
         const val DEFAULT_THRESHOLD = 175
         const val DEFAULT_FEED_LINES = 3
