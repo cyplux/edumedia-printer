@@ -367,12 +367,16 @@ class MainActivity : AppCompatActivity() {
         binding.btnConnectPc.setOnClickListener {
             val rawInput = binding.edtPcHost.text?.toString()?.trim().orEmpty()
             if (rawInput.isEmpty()) {
-                Toast.makeText(this, "Masukkan IP PC terlebih dahulu (misal 192.168.1.10)", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Masukkan Kode PC (misal EDU-4829) atau IP PC", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             val (host, port) = parseHostPort(rawInput)
             binding.btnConnectPc.isEnabled = false
-            binding.txtPcStatus.text = "Menghubungkan ke $host:$port..."
+            binding.txtPcStatus.text = if (NetworkPrinterClient.isCloudCode(host)) {
+                "Menghubungkan ke Cloud Relay (${NetworkPrinterClient.normalizeCode(host)})..."
+            } else {
+                "Menghubungkan ke $host:$port..."
+            }
             ioExecutor.execute {
                 try {
                     val server = NetworkPrinterClient.fetchPrinters(host, port)
@@ -392,6 +396,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun parseHostPort(input: String): Pair<String, Int> {
         val cleaned = input.removePrefix("http://").removePrefix("https://").trimEnd('/')
+        if (NetworkPrinterClient.isCloudCode(cleaned)) {
+            return NetworkPrinterClient.normalizeCode(cleaned) to NetworkPrinterClient.DEFAULT_PORT
+        }
         val parts = cleaned.split(":")
         val host = parts[0].trim()
         val port = parts.getOrNull(1)?.toIntOrNull() ?: NetworkPrinterClient.DEFAULT_PORT
@@ -411,12 +418,16 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        val isCloud = NetworkPrinterClient.isCloudCode(server.host)
         binding.edtPcHost.setText(
-            if (server.port == NetworkPrinterClient.DEFAULT_PORT) server.host
+            if (isCloud || server.port == NetworkPrinterClient.DEFAULT_PORT) server.host
             else "${server.host}:${server.port}"
         )
-        binding.txtPcStatus.text =
+        binding.txtPcStatus.text = if (isCloud) {
+            "Terhubung via Cloud ke ${server.hostname} (${server.host}) • ${server.printers.size} printer ditemukan."
+        } else {
             "Terhubung ke ${server.hostname} (${server.host}:${server.port}) • ${server.printers.size} printer ditemukan."
+        }
         renderCachedPcPrinters()
     }
 

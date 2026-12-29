@@ -17,6 +17,7 @@ import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import kotlin.math.roundToInt
 
@@ -28,16 +29,27 @@ data class DiscoveredPcServer(
 )
 
 /**
- * Client for Edumedia Print Server running on a Windows PC over local WiFi/LAN.
- * Renders PDF print jobs to crisp 200 DPI PNG pages on Android and sends them
- * directly to the Windows printer (e.g. Epson L120) with zero watermarks.
+ * Client for Edumedia Print Server running on a Windows PC.
+ * Supports BOTH:
+ * 1. Cloud Relay mode (using Kode PC like "EDU-4829") — works across ZTE LAN Isolation and 4G/5G!
+ * 2. Local LAN mode (using local IP like "192.168.1.7:9191")
  */
 object NetworkPrinterClient {
 
     const val DEFAULT_PORT = 9191
+    const val DEFAULT_RELAY_URL = "https://edumedia-print-relay-844943267140.asia-south1.run.app"
     private const val DISCOVERY_PORT = 9192
     private const val DISCOVER_MAGIC = "EDUMEDIA_DISCOVER"
     private const val RENDER_DPI = 200f
+
+    /** Returns true if the input is a Cloud Relay Pair Code (e.g. "EDU-4829") rather than an IP/domain. */
+    fun isCloudCode(hostOrCode: String): Boolean {
+        val trimmed = hostOrCode.trim()
+        return trimmed.isNotEmpty() && !trimmed.contains(".") && !trimmed.equals("localhost", ignoreCase = true)
+    }
+
+    fun normalizeCode(code: String): String =
+        code.trim().uppercase().replace(" ", "")
 
     fun discoverServerOnLan(timeoutMs: Int = 2500): DiscoveredPcServer? {
         var socket: DatagramSocket? = null
@@ -71,30 +83,40 @@ object NetworkPrinterClient {
         }
     }
 
-    fun fetchPrinters(host: String, port: Int = DEFAULT_PORT): DiscoveredPcServer {
-        val cleanHost = host.trim()
-        if (cleanHost.isEmpty()) {
-            throw IOException("Alamat IP PC belum diisi.")
+    fun fetchPrinters(hostOrCode: String, port: Int = DEFAULT_PORT): DiscoveredPcServer {
+        val clean = hostOrCode.trim()
+        if (clean.isEmpty()) {
+            throw IOException("Kode PC atau IP PC belum diisi.")
         }
-        val url = URL("http://$cleanHost:$port/printers")
+
+        val useCloud = isCloudCode(clean)
+        val normalized = if (useCloud) normalizeCode(clean) else clean
+        val url = if (useCloud) {
+            val encoded = URLEncoder.encode(normalized, "UTF-8")
+            URL("$DEFAULT_RELAY_URL/api/client/printers?code=$encoded")
+        } else {
+            URL("http://$normalized:$port/printers")
+        }
+
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 5000
-            readTimeout = 8000
+            connectTimeout = 8000
+            readTimeout = 12000
         }
         try {
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
             if (code !in 200..299) {
-                throw IOException("Gagal terhubung ke PC ($code): $body")
+                val errMsg = runCatching { JSONObject(body).optString("error") }.getOrNull()
+                throw IOException(errMsg?.takeIf { it.isNotBlank() } ?: "Gagal terhubung ke PC (HTTP $code)")
             }
             val obj = JSONObject(body)
-            val hostname = obj.optString("hostname", cleanHost)
+            val hostname = obj.optString("hostname", normalized)
             val printers = parseStringArray(obj.optJSONArray("printers"))
             return DiscoveredPcServer(
-                host = cleanHost,
-                port = port,
+                host = normalized,
+                port = if (useCloud) DEFAULT_PORT else port,
                 hostname = hostname,
                 printers = printers
             )
@@ -103,16 +125,25 @@ object NetworkPrinterClient {
         }
     }
 
-    fun sendTestPrint(host: String, port: Int, printerName: String) {
-        val payload = JSONObject().apply {
-            put("printer", printerName)
+    fun sendTestPrint(hostOrCode: String, port: Int, printerName: String) {
+        val clean = hostOrCode.trim()
+        if (isCloudCode(clean)) {
+            val payload = JSONObject().apply {
+                put("code", normalizeCode(clean))
+                put("printer", printerName)
+            }
+            postJsonUrl("$DEFAULT_RELAY_URL/api/client/test", payload.toString(), readTimeoutMs = 30_000)
+        } else {
+            val payload = JSONObject().apply {
+                put("printer", printerName)
+            }
+            postJsonUrl("http://$clean:$port/test", payload.toString(), readTimeoutMs = 20_000)
         }
-        postJson(host, port, "/test", payload.toString(), readTimeoutMs = 20_000)
     }
 
     fun printPdfToPc(
         pdfFile: File,
-        host: String,
+        hostOrCode: String,
         port: Int,
         printerName: String,
         paper: String,
@@ -126,7 +157,6 @@ object NetworkPrinterClient {
                 for (i in 0 until renderer.pageCount) {
                     if (isCancelled()) return
                     renderer.openPage(i).use { page ->
-                        // PDF points are 1/72 inch; scale to 200 DPI for crisp A4/A5 inkjet output
                         val scale = RENDER_DPI / 72f
                         val widthPx = (page.width * scale).roundToInt().coerceIn(100, 3500)
                         val heightPx = (page.height * scale).roundToInt().coerceIn(100, 3500)
@@ -152,7 +182,12 @@ object NetworkPrinterClient {
             throw IOException("Halaman cetak kosong.")
         }
 
+        val clean = hostOrCode.trim()
+        val useCloud = isCloudCode(clean)
         val payload = JSONObject().apply {
+            if (useCloud) {
+                put("code", normalizeCode(clean))
+            }
             put("printer", printerName)
             put("paper", paper)
             put("landscape", landscape)
@@ -160,20 +195,23 @@ object NetworkPrinterClient {
             put("pages", pagesArray)
         }
 
-        postJson(host, port, "/print", payload.toString(), readTimeoutMs = 60_000)
+        val targetUrl = if (useCloud) {
+            "$DEFAULT_RELAY_URL/api/client/print"
+        } else {
+            "http://$clean:$port/print"
+        }
+        postJsonUrl(targetUrl, payload.toString(), readTimeoutMs = 60_000)
     }
 
-    private fun postJson(
-        host: String,
-        port: Int,
-        path: String,
+    private fun postJsonUrl(
+        targetUrl: String,
         jsonBody: String,
         readTimeoutMs: Int
     ) {
-        val url = URL("http://${host.trim()}:$port$path")
+        val url = URL(targetUrl)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 6000
+            connectTimeout = 8000
             readTimeout = readTimeoutMs
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")

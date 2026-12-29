@@ -103,7 +103,7 @@ class ThermalPrintService : PrintService() {
                     }
                     NetworkPrinterClient.printPdfToPc(
                         pdfFile = tempPdf,
-                        host = host,
+                        hostOrCode = host,
                         port = port,
                         printerName = pcPrinterName,
                         paper = paper,

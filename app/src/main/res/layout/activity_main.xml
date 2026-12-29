@@ -253,7 +253,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Jalankan EdumediaPrintServer-win64.exe di PC Windows (WiFi sama), lalu klik Cari PC atau masukkan IP PC."
+                        android:text="Jalankan EdumediaPrintServer-win64.exe di PC Windows lalu masukkan Kode PC (misal EDU-4829). Aman walau router LAN Isolation / pakai 4G."
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
 
@@ -262,7 +262,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
-                        android:hint="Alamat IP PC (contoh: 192.168.1.10)">
+                        android:hint="Kode PC (contoh: EDU-4829) atau IP lokal">
 
                         <com.google.android.material.textfield.TextInputEditText
                             android:id="@+id/edtPcHost"
