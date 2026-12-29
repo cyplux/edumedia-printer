@@ -42,12 +42,14 @@ class MainActivity : AppCompatActivity() {
         prefs = PrintPrefs(this)
 
         setupQuickActions()
+        setupPcPrinterControls()
         setupSettingsControls()
     }
 
     override fun onResume() {
         super.onResume()
         refreshUi()
+        renderCachedPcPrinters()
     }
 
     override fun onDestroy() {
@@ -337,5 +339,159 @@ class MainActivity : AppCompatActivity() {
         } else {
             refreshUi()
         }
+    }
+
+    private fun setupPcPrinterControls() {
+        val savedHost = prefs.pcServerHost
+        if (savedHost.isNotEmpty()) {
+            binding.edtPcHost.setText(savedHost)
+        }
+
+        binding.btnDiscoverPc.setOnClickListener {
+            binding.btnDiscoverPc.isEnabled = false
+            binding.txtPcStatus.text = "Mencari EdumediaPrintServer di WiFi..."
+            ioExecutor.execute {
+                val found = NetworkPrinterClient.discoverServerOnLan()
+                runOnUiThread {
+                    binding.btnDiscoverPc.isEnabled = true
+                    if (found != null) {
+                        applyDiscoveredPcServer(found)
+                    } else {
+                        binding.txtPcStatus.text =
+                            "PC tidak terdeteksi otomatis. Pastikan EdumediaPrintServer-win64.exe aktif di PC & WiFi sama, atau ketik IP PC lalu klik Hubungkan."
+                    }
+                }
+            }
+        }
+
+        binding.btnConnectPc.setOnClickListener {
+            val rawInput = binding.edtPcHost.text?.toString()?.trim().orEmpty()
+            if (rawInput.isEmpty()) {
+                Toast.makeText(this, "Masukkan IP PC terlebih dahulu (misal 192.168.1.10)", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val (host, port) = parseHostPort(rawInput)
+            binding.btnConnectPc.isEnabled = false
+            binding.txtPcStatus.text = "Menghubungkan ke $host:$port..."
+            ioExecutor.execute {
+                try {
+                    val server = NetworkPrinterClient.fetchPrinters(host, port)
+                    runOnUiThread {
+                        binding.btnConnectPc.isEnabled = true
+                        applyDiscoveredPcServer(server)
+                    }
+                } catch (e: Exception) {
+                    runOnUiThread {
+                        binding.btnConnectPc.isEnabled = true
+                        binding.txtPcStatus.text = "Gagal terhubung: ${e.message}"
+                    }
+                }
+            }
+        }
+    }
+
+    private fun parseHostPort(input: String): Pair<String, Int> {
+        val cleaned = input.removePrefix("http://").removePrefix("https://").trimEnd('/')
+        val parts = cleaned.split(":")
+        val host = parts[0].trim()
+        val port = parts.getOrNull(1)?.toIntOrNull() ?: NetworkPrinterClient.DEFAULT_PORT
+        return host to port
+    }
+
+    private fun applyDiscoveredPcServer(server: DiscoveredPcServer) {
+        prefs.pcServerHost = server.host
+        prefs.pcServerPort = server.port
+        prefs.cachedPcPrinters = server.printers.toSet()
+
+        // Auto-select real physical printers (like Epson L120) if nothing selected yet
+        if (prefs.selectedPcPrinters.isEmpty()) {
+            val physical = server.printers.filter { !isVirtualWindowsPrinter(it) }.toSet()
+            if (physical.isNotEmpty()) {
+                prefs.selectedPcPrinters = physical
+            }
+        }
+
+        binding.edtPcHost.setText(
+            if (server.port == NetworkPrinterClient.DEFAULT_PORT) server.host
+            else "${server.host}:${server.port}"
+        )
+        binding.txtPcStatus.text =
+            "Terhubung ke ${server.hostname} (${server.host}:${server.port}) • ${server.printers.size} printer ditemukan."
+        renderCachedPcPrinters()
+    }
+
+    private fun renderCachedPcPrinters() {
+        val host = prefs.pcServerHost
+        val port = prefs.pcServerPort
+        val printers = prefs.cachedPcPrinters.sortedBy { it.lowercase() }
+        binding.layoutPcPrintersContainer.removeAllViews()
+
+        if (host.isBlank() || printers.isEmpty()) {
+            if (host.isBlank()) {
+                binding.txtPcStatus.text = "Belum terhubung ke PC Windows."
+            }
+            return
+        }
+
+        val inflater = LayoutInflater.from(this)
+        val selected = prefs.selectedPcPrinters
+        for (printerName in printers) {
+            val row = inflater.inflate(R.layout.item_printer, binding.layoutPcPrintersContainer, false)
+            val chkUse = row.findViewById<CheckBox>(R.id.chkUsePrinter)
+            val txtName = row.findViewById<TextView>(R.id.txtPrinterName)
+            val txtSub = row.findViewById<TextView>(R.id.txtPrinterAddress)
+            val btnTest = row.findViewById<MaterialButton>(R.id.btnTestPrint)
+
+            txtName.text = printerName
+            txtSub.text = "PC Windows ($host)"
+            chkUse.isChecked = selected.contains(printerName)
+
+            chkUse.setOnCheckedChangeListener { _, isChecked ->
+                prefs.setPcPrinterSelected(printerName, isChecked)
+                val msg = if (isChecked) {
+                    "$printerName ditambahkan ke menu Cetak Chrome"
+                } else {
+                    "$printerName disembunyikan dari menu Cetak Chrome"
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            }
+
+            btnTest.setOnClickListener {
+                runPcTestPrint(host, port, printerName, btnTest)
+            }
+
+            binding.layoutPcPrintersContainer.addView(row)
+        }
+    }
+
+    private fun runPcTestPrint(host: String, port: Int, printerName: String, button: MaterialButton) {
+        button.isEnabled = false
+        button.text = "Mencetak..."
+        ioExecutor.execute {
+            try {
+                NetworkPrinterClient.sendTestPrint(host, port, printerName)
+                runOnUiThread {
+                    button.isEnabled = true
+                    button.text = "Tes Cetak"
+                    Toast.makeText(this, "Tes cetak terkirim ke $printerName", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    button.isEnabled = true
+                    button.text = "Tes Cetak"
+                    Toast.makeText(
+                        this,
+                        e.message ?: "Gagal cetak ke $printerName",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun isVirtualWindowsPrinter(name: String): Boolean {
+        val lower = name.lowercase()
+        return listOf("microsoft print to pdf", "microsoft xps", "onenote", "fax", "anydesk", "adobe pdf")
+            .any { lower.contains(it) }
     }
 }

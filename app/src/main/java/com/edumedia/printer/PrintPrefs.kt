@@ -93,6 +93,31 @@ class PrintPrefs(context: Context) {
         selectedPrinterAddresses = base
     }
 
+    /** IP address or hostname of the Windows PC running EdumediaPrintServer. */
+    var pcServerHost: String
+        get() = prefs.getString(KEY_PC_HOST, "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString(KEY_PC_HOST, value.trim()).apply()
+
+    var pcServerPort: Int
+        get() = prefs.getInt(KEY_PC_PORT, NetworkPrinterClient.DEFAULT_PORT)
+        set(value) = prefs.edit().putInt(KEY_PC_PORT, value).apply()
+
+    /** Cached list of printers fetched from the Windows PC. */
+    var cachedPcPrinters: Set<String>
+        get() = prefs.getStringSet(KEY_CACHED_PC_PRINTERS, emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit().putStringSet(KEY_CACHED_PC_PRINTERS, value.toSet()).apply()
+
+    /** Windows PC printer names enabled to appear in Android's Print dialog. */
+    var selectedPcPrinters: Set<String>
+        get() = prefs.getStringSet(KEY_SELECTED_PC_PRINTERS, emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit().putStringSet(KEY_SELECTED_PC_PRINTERS, value.toSet()).apply()
+
+    fun setPcPrinterSelected(printerName: String, selected: Boolean) {
+        val updated = selectedPcPrinters.toMutableSet()
+        if (selected) updated.add(printerName) else updated.remove(printerName)
+        selectedPcPrinters = updated
+    }
+
     companion object {
         private const val PREFS_NAME = "edumedia_printer_prefs"
         private const val KEY_PAPER_WIDTH = "paper_width_mode"
@@ -104,6 +129,10 @@ class PrintPrefs(context: Context) {
         private const val KEY_BAND_DELAY_MS = "band_delay_ms"
         private const val KEY_HAS_CUSTOMIZED_PRINTERS = "has_customized_printers"
         private const val KEY_SELECTED_PRINTERS = "selected_printer_addresses"
+        private const val KEY_PC_HOST = "pc_server_host"
+        private const val KEY_PC_PORT = "pc_server_port"
+        private const val KEY_CACHED_PC_PRINTERS = "cached_pc_printers"
+        private const val KEY_SELECTED_PC_PRINTERS = "selected_pc_printers"
 
         const val DEFAULT_THRESHOLD = 175
         const val DEFAULT_FEED_LINES = 3

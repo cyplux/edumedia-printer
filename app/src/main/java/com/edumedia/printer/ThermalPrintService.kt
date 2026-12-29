@@ -2,8 +2,6 @@ package com.edumedia.printer
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.bluetooth.BluetoothClass
-import android.bluetooth.BluetoothDevice
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
@@ -28,8 +26,10 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Android PrintService that exposes paired Bluetooth thermal printers directly
- * inside Chrome's native Print dialog (window.print()) with zero watermarks.
+ * Android PrintService that exposes:
+ * 1. Selected Bluetooth thermal printers (58mm/80mm ESC/POS)
+ * 2. Selected Windows PC printers over WiFi/LAN (e.g., Epson L120 for A4/A5)
+ * directly inside Chrome's native Print dialog (window.print()) with zero watermarks.
  */
 class ThermalPrintService : PrintService() {
 
@@ -43,15 +43,15 @@ class ThermalPrintService : PrintService() {
 
     override fun onPrintJobQueued(printJob: PrintJob) {
         val jobId = printJob.id
-        val printerId = printJob.info.printerId
-        val deviceAddress = printerId?.localId
+        val localId = printJob.info.printerId?.localId
 
-        if (deviceAddress.isNullOrBlank()) {
-            printJob.fail("Alamat Bluetooth printer tidak valid.")
+        if (localId.isNullOrBlank()) {
+            printJob.fail("ID printer tidak valid.")
             return
         }
 
-        if (!hasBluetoothConnectPermission()) {
+        val isPcPrinter = localId.startsWith(PC_PRINTER_PREFIX)
+        if (!isPcPrinter && !hasBluetoothConnectPermission()) {
             printJob.fail("Izin Bluetooth belum diberikan. Buka aplikasi Edumedia Printer terlebih dahulu.")
             return
         }
@@ -62,7 +62,6 @@ class ThermalPrintService : PrintService() {
             return
         }
 
-        // Duplicate FD so we can safely read it off the main thread
         val dupPfd = try {
             ParcelFileDescriptor.dup(sourcePfd.fileDescriptor)
         } catch (e: Exception) {
@@ -81,12 +80,63 @@ class ThermalPrintService : PrintService() {
 
         val prefs = PrintPrefs(this)
         val copies = printJob.info.copies.coerceAtLeast(1)
-        val mediaWidthMils = printJob.info.attributes.mediaSize?.widthMils ?: 2283
+        val mediaSize = printJob.info.attributes.mediaSize
+
+        if (isPcPrinter) {
+            val pcPrinterName = localId.removePrefix(PC_PRINTER_PREFIX)
+            val host = prefs.pcServerHost
+            val port = prefs.pcServerPort
+            val paper = detectStandardPaper(mediaSize)
+            val landscape = mediaSize != null && !mediaSize.isPortrait
+
+            printExecutor.execute {
+                val tempPdf = File(cacheDir, "pc_job_${System.currentTimeMillis()}.pdf")
+                try {
+                    if (host.isBlank()) {
+                        finishFailed(printJob, jobId, "IP PC belum diatur di aplikasi Edumedia Printer.")
+                        return@execute
+                    }
+                    copyPfdToFile(dupPfd, tempPdf)
+                    if (cancelFlag.get()) {
+                        finishCancelled(printJob, jobId)
+                        return@execute
+                    }
+                    NetworkPrinterClient.printPdfToPc(
+                        pdfFile = tempPdf,
+                        host = host,
+                        port = port,
+                        printerName = pcPrinterName,
+                        paper = paper,
+                        landscape = landscape,
+                        copies = copies,
+                        isCancelled = { cancelFlag.get() }
+                    )
+                    if (cancelFlag.get()) {
+                        finishCancelled(printJob, jobId)
+                    } else {
+                        finishCompleted(printJob, jobId)
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "PC network print job failed", e)
+                    finishFailed(
+                        printJob,
+                        jobId,
+                        e.message ?: "Gagal mencetak ke printer PC ($pcPrinterName)."
+                    )
+                } finally {
+                    runCatching { tempPdf.delete() }
+                }
+            }
+            return
+        }
+
+        // Bluetooth thermal printer job
+        val deviceAddress = localId
+        val mediaWidthMils = mediaSize?.widthMils ?: 2283
         val targetWidthDots = when (prefs.paperWidthMode) {
             PaperWidthMode.MM_58 -> PrintPrefs.DOTS_58MM
             PaperWidthMode.MM_80 -> PrintPrefs.DOTS_80MM
             PaperWidthMode.AUTO -> {
-                // 2600 mils ~= 66 mm; anything wider is treated as 80mm paper
                 if (mediaWidthMils > 2600) PrintPrefs.DOTS_80MM else PrintPrefs.DOTS_58MM
             }
         }
@@ -98,16 +148,9 @@ class ThermalPrintService : PrintService() {
         val bandDelayMs = prefs.bandDelayMs
 
         printExecutor.execute {
-            val tempPdf = File(cacheDir, "job_${System.currentTimeMillis()}.pdf")
+            val tempPdf = File(cacheDir, "bt_job_${System.currentTimeMillis()}.pdf")
             try {
-                dupPfd.use { pfd ->
-                    FileInputStream(pfd.fileDescriptor).use { input ->
-                        FileOutputStream(tempPdf).use { output ->
-                            input.copyTo(output)
-                        }
-                    }
-                }
-
+                copyPfdToFile(dupPfd, tempPdf)
                 if (cancelFlag.get()) {
                     finishCancelled(printJob, jobId)
                     return@execute
@@ -154,7 +197,7 @@ class ThermalPrintService : PrintService() {
                     finishCompleted(printJob, jobId)
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Print job failed", e)
+                Log.e(TAG, "Bluetooth print job failed", e)
                 finishFailed(
                     printJob,
                     jobId,
@@ -178,6 +221,26 @@ class ThermalPrintService : PrintService() {
     override fun onDestroy() {
         super.onDestroy()
         printExecutor.shutdownNow()
+    }
+
+    private fun copyPfdToFile(dupPfd: ParcelFileDescriptor, target: File) {
+        dupPfd.use { pfd ->
+            FileInputStream(pfd.fileDescriptor).use { input ->
+                FileOutputStream(target).use { output ->
+                    input.copyTo(output)
+                }
+            }
+        }
+    }
+
+    private fun detectStandardPaper(mediaSize: PrintAttributes.MediaSize?): String {
+        if (mediaSize == null) return "A4"
+        val id = mediaSize.id.uppercase()
+        if (id.contains("A5")) return "A5"
+        if (id.contains("LETTER")) return "LETTER"
+        val shortSide = minOf(mediaSize.widthMils, mediaSize.heightMils)
+        // A5 short side is ~5827 mils (148mm); A4 short side is ~8268 mils (210mm)
+        return if (shortSide in 5000..6500) "A5" else "A4"
     }
 
     private fun finishCompleted(printJob: PrintJob, jobId: PrintJobId) {
@@ -225,40 +288,58 @@ class ThermalPrintService : PrintService() {
         @SuppressLint("MissingPermission")
         override fun onStartPrinterDiscovery(priorityList: MutableList<PrinterId>) {
             discoveredPrinters.clear()
-            if (!hasBluetoothConnectPermission()) {
-                return
-            }
-
-            val adapter = BluetoothPrinterClient.getAdapter(this@ThermalPrintService) ?: return
-            if (!adapter.isEnabled) {
-                return
-            }
-
             val prefs = PrintPrefs(this@ThermalPrintService)
-            val bonded = adapter.bondedDevices.orEmpty()
-                .filter { device ->
-                    prefs.isAddressSelected(
-                        address = device.address,
-                        fallbackLikelyPrinter = BluetoothDeviceFilter.isLikelyThermalPrinter(device)
-                    )
-                }
-                .sortedBy { it.name.orEmpty().lowercase() }
-
             val list = mutableListOf<PrinterInfo>()
-            for (device in bonded) {
-                val printerId = generatePrinterId(device.address)
-                val displayName = device.name?.takeIf { it.isNotBlank() } ?: device.address
-                val info = PrinterInfo.Builder(
-                    printerId,
-                    displayName,
-                    PrinterInfo.STATUS_IDLE
-                )
-                    .setDescription("Edumedia Printer (${device.address})")
-                    .setCapabilities(buildCapabilities(printerId))
-                    .build()
 
-                discoveredPrinters[printerId] = info
-                list.add(info)
+            // 1. Add selected Bluetooth thermal printers
+            if (hasBluetoothConnectPermission()) {
+                val adapter = BluetoothPrinterClient.getAdapter(this@ThermalPrintService)
+                if (adapter != null && adapter.isEnabled) {
+                    val bonded = adapter.bondedDevices.orEmpty()
+                        .filter { device ->
+                            prefs.isAddressSelected(
+                                address = device.address,
+                                fallbackLikelyPrinter = BluetoothDeviceFilter.isLikelyThermalPrinter(device)
+                            )
+                        }
+                        .sortedBy { it.name.orEmpty().lowercase() }
+
+                    for (device in bonded) {
+                        val printerId = generatePrinterId(device.address)
+                        val displayName = device.name?.takeIf { it.isNotBlank() } ?: device.address
+                        val info = PrinterInfo.Builder(
+                            printerId,
+                            displayName,
+                            PrinterInfo.STATUS_IDLE
+                        )
+                            .setDescription("Bluetooth Termal (${device.address})")
+                            .setCapabilities(buildThermalCapabilities(printerId))
+                            .build()
+
+                        discoveredPrinters[printerId] = info
+                        list.add(info)
+                    }
+                }
+            }
+
+            // 2. Add selected Windows PC network printers (e.g., Epson L120)
+            val pcHost = prefs.pcServerHost
+            if (pcHost.isNotBlank()) {
+                val pcPrinters = prefs.selectedPcPrinters.sortedBy { it.lowercase() }
+                for (pcName in pcPrinters) {
+                    val printerId = generatePrinterId("$PC_PRINTER_PREFIX$pcName")
+                    val info = PrinterInfo.Builder(
+                        printerId,
+                        pcName,
+                        PrinterInfo.STATUS_IDLE
+                    )
+                        .setDescription("Printer PC ($pcHost)")
+                        .setCapabilities(buildPcDocumentCapabilities(printerId))
+                        .build()
+
+                    discoveredPrinters[printerId] = info
+                    list.add(info)
+                }
             }
 
             if (list.isNotEmpty()) {
@@ -267,7 +348,7 @@ class ThermalPrintService : PrintService() {
         }
 
         override fun onStopPrinterDiscovery() {
-            // No continuous radio scan needed; we read paired Bluetooth devices
+            // No continuous scan needed
         }
 
         override fun onValidatePrinters(printerIds: MutableList<PrinterId>) {
@@ -285,12 +366,28 @@ class ThermalPrintService : PrintService() {
                 return
             }
 
-            // Reconstruct printer info if Android kept a cached PrinterId from earlier
+            val prefs = PrintPrefs(this@ThermalPrintService)
+            val localId = printerId.localId
+
+            if (localId.startsWith(PC_PRINTER_PREFIX)) {
+                val pcName = localId.removePrefix(PC_PRINTER_PREFIX)
+                val pcHost = prefs.pcServerHost
+                if (pcHost.isBlank() || !prefs.selectedPcPrinters.contains(pcName)) {
+                    removePrinters(listOf(printerId))
+                    return
+                }
+                val info = PrinterInfo.Builder(printerId, pcName, PrinterInfo.STATUS_IDLE)
+                    .setDescription("Printer PC ($pcHost)")
+                    .setCapabilities(buildPcDocumentCapabilities(printerId))
+                    .build()
+                discoveredPrinters[printerId] = info
+                addPrinters(listOf(info))
+                return
+            }
+
             if (!hasBluetoothConnectPermission()) return
             val adapter = BluetoothPrinterClient.getAdapter(this@ThermalPrintService) ?: return
-            val address = printerId.localId
-            val device = adapter.bondedDevices.orEmpty().firstOrNull { it.address == address }
-            val prefs = PrintPrefs(this@ThermalPrintService)
+            val device = adapter.bondedDevices.orEmpty().firstOrNull { it.address == localId }
             val isEnabled = device != null && prefs.isAddressSelected(
                 address = device.address,
                 fallbackLikelyPrinter = BluetoothDeviceFilter.isLikelyThermalPrinter(device)
@@ -300,7 +397,7 @@ class ThermalPrintService : PrintService() {
                 return
             }
 
-            val name = device?.name?.takeIf { it.isNotBlank() } ?: address
+            val name = device?.name?.takeIf { it.isNotBlank() } ?: localId
             val status = if (adapter.isEnabled) {
                 PrinterInfo.STATUS_IDLE
             } else {
@@ -308,8 +405,8 @@ class ThermalPrintService : PrintService() {
             }
 
             val info = PrinterInfo.Builder(printerId, name, status)
-                .setDescription("Edumedia Printer ($address)")
-                .setCapabilities(buildCapabilities(printerId))
+                .setDescription("Bluetooth Termal ($localId)")
+                .setCapabilities(buildThermalCapabilities(printerId))
                 .build()
             discoveredPrinters[printerId] = info
             addPrinters(listOf(info))
@@ -323,7 +420,7 @@ class ThermalPrintService : PrintService() {
             discoveredPrinters.clear()
         }
 
-        private fun buildCapabilities(printerId: PrinterId): PrinterCapabilitiesInfo {
+        private fun buildThermalCapabilities(printerId: PrinterId): PrinterCapabilitiesInfo {
             val resolution203 = PrintAttributes.Resolution(
                 "203dpi",
                 "203 dpi (Termal)",
@@ -331,7 +428,6 @@ class ThermalPrintService : PrintService() {
                 203
             )
 
-            // 58 mm = 2283 mils; 80 mm = 3150 mils; 297 mm = 11693 mils; 150 mm = 5906 mils
             val media58Roll = PrintAttributes.MediaSize(
                 "THERMAL_58MM_ROLL",
                 "58 mm Struk (Otomatis Potong Kosong)",
@@ -366,9 +462,31 @@ class ThermalPrintService : PrintService() {
                 )
                 .build()
         }
+
+        private fun buildPcDocumentCapabilities(printerId: PrinterId): PrinterCapabilitiesInfo {
+            val resolution300 = PrintAttributes.Resolution(
+                "300dpi",
+                "300 dpi (Faktur/Dokumen)",
+                300,
+                300
+            )
+
+            return PrinterCapabilitiesInfo.Builder(printerId)
+                .addMediaSize(PrintAttributes.MediaSize.ISO_A4, true)
+                .addMediaSize(PrintAttributes.MediaSize.ISO_A5, false)
+                .addMediaSize(PrintAttributes.MediaSize.NA_LETTER, false)
+                .addResolution(resolution300, true)
+                .setMinMargins(PrintAttributes.Margins(150, 150, 150, 150))
+                .setColorModes(
+                    PrintAttributes.COLOR_MODE_COLOR or PrintAttributes.COLOR_MODE_MONOCHROME,
+                    PrintAttributes.COLOR_MODE_COLOR
+                )
+                .build()
+        }
     }
 
     companion object {
         private const val TAG = "ThermalPrintService"
+        const val PC_PRINTER_PREFIX = "pc:"
     }
 }

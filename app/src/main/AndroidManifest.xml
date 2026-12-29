@@ -15,6 +15,10 @@
         android:name="android.permission.BLUETOOTH_SCAN"
         android:usesPermissionFlags="neverForLocation" />
 
+    <!-- Local WiFi/LAN communication with Edumedia Print Server on Windows PC -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
     <uses-feature
         android:name="android.hardware.bluetooth"
         android:required="false" />
@@ -25,7 +29,8 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.EdumediaPrinter">
+        android:theme="@style/Theme.EdumediaPrinter"
+        android:usesCleartextTraffic="true">
 
         <activity
             android:name=".MainActivity"
