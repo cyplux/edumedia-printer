@@ -428,17 +428,17 @@ class ThermalPrintService : PrintService() {
                 203
             )
 
-            val media58Roll = PrintAttributes.MediaSize(
-                "THERMAL_58MM_ROLL",
-                "58 mm Struk (Otomatis Potong Kosong)",
-                2283,
-                11693
-            )
             val media58Short = PrintAttributes.MediaSize(
                 "THERMAL_58MM_SHORT",
                 "58 mm Pendek (150 mm)",
                 2283,
                 5906
+            )
+            val media58Roll = PrintAttributes.MediaSize(
+                "THERMAL_58MM_ROLL",
+                "58 mm Struk Panjang (297 mm)",
+                2283,
+                11693
             )
             val media80Roll = PrintAttributes.MediaSize(
                 "THERMAL_80MM_ROLL",
@@ -448,19 +448,29 @@ class ThermalPrintService : PrintService() {
             )
 
             val prefs = PrintPrefs(this@ThermalPrintService)
-            val defaultIs80 = prefs.paperWidthMode == PaperWidthMode.MM_80
-
-            return PrinterCapabilitiesInfo.Builder(printerId)
-                .addMediaSize(media58Roll, !defaultIs80)
-                .addMediaSize(media58Short, false)
-                .addMediaSize(media80Roll, defaultIs80)
+            val builder = PrinterCapabilitiesInfo.Builder(printerId)
                 .addResolution(resolution203, true)
                 .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
                 .setColorModes(
                     PrintAttributes.COLOR_MODE_MONOCHROME or PrintAttributes.COLOR_MODE_COLOR,
                     PrintAttributes.COLOR_MODE_MONOCHROME
                 )
-                .build()
+
+            when (prefs.paperWidthMode) {
+                PaperWidthMode.MM_58 -> {
+                    builder.addMediaSize(media58Short, true)
+                }
+                PaperWidthMode.MM_80 -> {
+                    builder.addMediaSize(media80Roll, true)
+                }
+                PaperWidthMode.AUTO -> {
+                    builder.addMediaSize(media58Short, true)
+                    builder.addMediaSize(media58Roll, false)
+                    builder.addMediaSize(media80Roll, false)
+                }
+            }
+
+            return builder.build()
         }
 
         private fun buildPcDocumentCapabilities(printerId: PrinterId): PrinterCapabilitiesInfo {
