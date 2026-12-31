@@ -118,6 +118,19 @@ class PrintPrefs(context: Context) {
         selectedPcPrinters = updated
     }
 
+    /** Controls which thermal paper sizes appear in Android/Chrome's Print dialog. */
+    var showPaper58Short: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_58_SHORT, true)
+        set(value) = prefs.edit().putBoolean(KEY_SHOW_58_SHORT, value).apply()
+
+    var showPaper58Long: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_58_LONG, false)
+        set(value) = prefs.edit().putBoolean(KEY_SHOW_58_LONG, value).apply()
+
+    var showPaper80Roll: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_80_ROLL, false)
+        set(value) = prefs.edit().putBoolean(KEY_SHOW_80_ROLL, value).apply()
+
     companion object {
         private const val PREFS_NAME = "edumedia_printer_prefs"
         private const val KEY_PAPER_WIDTH = "paper_width_mode"
@@ -133,6 +146,9 @@ class PrintPrefs(context: Context) {
         private const val KEY_PC_PORT = "pc_server_port"
         private const val KEY_CACHED_PC_PRINTERS = "cached_pc_printers"
         private const val KEY_SELECTED_PC_PRINTERS = "selected_pc_printers"
+        private const val KEY_SHOW_58_SHORT = "show_paper_58_short"
+        private const val KEY_SHOW_58_LONG = "show_paper_58_long"
+        private const val KEY_SHOW_80_ROLL = "show_paper_80_roll"
 
         const val DEFAULT_THRESHOLD = 175
         const val DEFAULT_FEED_LINES = 3

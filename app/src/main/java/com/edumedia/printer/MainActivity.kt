@@ -103,6 +103,28 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        binding.chkPaper58Short.isChecked = prefs.showPaper58Short
+        binding.chkPaper58Long.isChecked = prefs.showPaper58Long
+        binding.chkPaper80Roll.isChecked = prefs.showPaper80Roll
+
+        fun updatePaperCheck(box: CheckBox, save: (Boolean) -> Unit) {
+            box.setOnCheckedChangeListener { _, isChecked ->
+                if (!isChecked &&
+                    !binding.chkPaper58Short.isChecked &&
+                    !binding.chkPaper58Long.isChecked &&
+                    !binding.chkPaper80Roll.isChecked
+                ) {
+                    box.isChecked = true
+                    Toast.makeText(this, "Minimal 1 ukuran kertas harus dicentang", Toast.LENGTH_SHORT).show()
+                    return@setOnCheckedChangeListener
+                }
+                save(isChecked)
+            }
+        }
+        updatePaperCheck(binding.chkPaper58Short) { prefs.showPaper58Short = it }
+        updatePaperCheck(binding.chkPaper58Long) { prefs.showPaper58Long = it }
+        updatePaperCheck(binding.chkPaper80Roll) { prefs.showPaper80Roll = it }
+
         // Threshold range: 80..230 (seekBar 0..150 -> value = progress + 80)
         val initialThreshold = prefs.threshold
         binding.seekThreshold.progress = (initialThreshold - 80).coerceIn(0, 150)

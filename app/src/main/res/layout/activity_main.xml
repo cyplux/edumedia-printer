@@ -384,6 +384,39 @@
                             android:textSize="13sp" />
                     </RadioGroup>
 
+                    <!-- Visible Paper Sizes in Chrome Print Dialog -->
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="Pilihan Ukuran Kertas di Menu Cetak Chrome"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="13sp" />
+
+                    <CheckBox
+                        android:id="@+id/chkPaper58Short"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:checked="true"
+                        android:text="58 mm Pendek (150 mm)"
+                        android:textSize="13sp" />
+
+                    <CheckBox
+                        android:id="@+id/chkPaper58Long"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:checked="false"
+                        android:text="58 mm Struk Panjang (297 mm)"
+                        android:textSize="13sp" />
+
+                    <CheckBox
+                        android:id="@+id/chkPaper80Roll"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:checked="false"
+                        android:text="80 mm Struk"
+                        android:textSize="13sp" />
+
                     <!-- Darkness / Threshold -->
                     <TextView
                         android:id="@+id/txtThresholdLabel"

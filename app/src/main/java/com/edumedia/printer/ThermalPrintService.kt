@@ -456,18 +456,17 @@ class ThermalPrintService : PrintService() {
                     PrintAttributes.COLOR_MODE_MONOCHROME
                 )
 
-            when (prefs.paperWidthMode) {
-                PaperWidthMode.MM_58 -> {
-                    builder.addMediaSize(media58Short, true)
-                }
-                PaperWidthMode.MM_80 -> {
-                    builder.addMediaSize(media80Roll, true)
-                }
-                PaperWidthMode.AUTO -> {
-                    builder.addMediaSize(media58Short, true)
-                    builder.addMediaSize(media58Roll, false)
-                    builder.addMediaSize(media80Roll, false)
-                }
+            val enabledSizes = mutableListOf<PrintAttributes.MediaSize>()
+            if (prefs.showPaper58Short) enabledSizes.add(media58Short)
+            if (prefs.showPaper58Long) enabledSizes.add(media58Roll)
+            if (prefs.showPaper80Roll) enabledSizes.add(media80Roll)
+
+            if (enabledSizes.isEmpty()) {
+                enabledSizes.add(media58Short)
+            }
+
+            enabledSizes.forEachIndexed { index, size ->
+                builder.addMediaSize(size, index == 0)
             }
 
             return builder.build()
